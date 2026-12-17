@@ -50,6 +50,54 @@ Fire was fastest for log10. Mojo’s hardware square root beat Fire, while Fire 
 | 2,556 pairs | 170.44 | 34.75 | 8.89 | 8.41 | 8.06 |
 | 7,656 pairs | 1818.02 | 354.30 | 70.58 | 66.20 | 54.09 |
 
+## Fastest Mojo versions against Fire v0.1.0
+
+The tables above compare ports of Fire's source. This section asks a different question: how fast
+can Mojo code get on the same workloads? The kernels in `best.mojo` are **not ports**. They use
+different methods from Fire's sources, so the gaps below say what Mojo code can reach, not how the
+two compilers compare. Fire is shown in its fastest available form (for edit distance, the SIMD
+sweep that `.pairs.map` emits, next to its scalar version).
+
+```sh
+sh bench/mojo/run.sh     # builds the Fire objects and word lists
+sh bench/mojo/best.sh    # Mojo built for this CPU; needs AVX2
+```
+
+| Workload | Fire v0.1.0 | Mojo, fastest | Faster |
+| :-- | --: | --: | :-- |
+| log10, predictable inputs (ns/call) | 1.76 | 1.76 | tie |
+| log10, random inputs (ns/call) | 1.76 | 1.77 | tie |
+| isqrt, predictable inputs (ns/call) | 4.20 | **2.72** | Mojo 1.5× |
+| isqrt, random inputs (ns/call) | 4.89 | **2.73** | Mojo 1.8× |
+| Adler-32, 128 MiB (ms) | 253.39 | **16.06** | Mojo 15.8× |
+| Edit distance, 2,556 pairs (ms) | 11.00 (SIMD), 263.13 (scalar) | **1.88** | Mojo 5.9× over Fire's SIMD |
+| Edit distance, 7,656 pairs (ms) | 93.69 (SIMD), 2721.03 (scalar) | **8.55** | Mojo 11× over Fire's SIMD |
+
+Fire `e2ec126` (same compiler sources as v0.1.0), Mojo 1.2.0, AMD Ryzen 9 3900X, WSL2, medians of
+three runs pinned to one core with `taskset`, each run kept only when the core and its sibling thread
+were otherwise idle. Fire and Mojo alternate inside each run. Lower is better. This used logical CPU 2,
+not the CPU 4 of the tables above, because other work was running on CPU 4 at the time.
+
+What the Mojo kernels do:
+
+- **log10:** a bit count and a table of powers of ten. All 32 table indices are listed so that no
+  range check remains. It ties with Fire's v0.1.0 code: the two compile to about the same work.
+- **isqrt:** the hardware square root, corrected for rounding.
+- **Adler-32:** AVX2 sum-of-bytes and multiply-add instructions over 32 bytes at a time. Fire's source
+  uses four scalar lanes.
+- **Edit distance:** Myers' bit-parallel method, running four word pairs at once in 256-bit vectors,
+  with the texts sorted by length. Eight at once was slower. Fire's sweep is the diagonal method.
+  The first batched version was slower than the single-pair one and was rewritten.
+
+Every answer is checked against a textbook implementation before timing: random inputs for log10 and
+isqrt, edge lengths and `0xff` data for Adler-32, and 7,593 random word pairs up to 750 characters
+for edit distance. Not tried: using several cores.
+
+Scalar edit distance has one difference the earlier tables did not mention. Fire's kernel allocates
+and frees its row buffer for each word pair, while the Mojo port reuses one buffer. A Mojo variant
+that allocates per pair measured within about 1% of the reused one (41.4 against 41.4 ms for 2,556
+pairs, 431.6 against 432.5 ms for 7,656, baseline build, two idle runs), so it does not explain the gap.
+
 ## Original results from [PR #7](https://github.com/justrach/firelang/pull/7)
 
 AMD Ryzen 9 3900X, WSL2, pinned to one core with `taskset`, 2026-12-16, Fire 106d21d. Medians;
