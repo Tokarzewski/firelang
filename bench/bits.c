@@ -8,7 +8,7 @@
 #include <time.h>
 #include "grid.h"
 
-uint64_t *fire_lev(const uint64_t *, uint64_t, uint64_t), *fire_bits(const uint64_t *, uint64_t, uint64_t);
+uint64_t *fire_lev(const uint64_t *, uint64_t, uint64_t), *fire_bits(const uint64_t *, uint64_t, uint64_t), *fire_bits2(const uint64_t *, uint64_t, uint64_t);
 int fire_grid_main(void);
 extern Sweep fire_vec;
 
@@ -46,6 +46,7 @@ static void random_pairs(void) {
         for (int i = 0; i < n; i++) { words[i].data = data[i]; words[i].length = round & 1 ? 1 + rnd() % 750 : len[i % 15];
             for (uint64_t j = 0; j < words[i].length; j++) data[i][j] = 'a' + rnd() % (round < 3 ? 2 : 26); }
         check_pairs("random pairs", n, 0, fire_bits); check_pairs("random pairs", n, 1, fire_bits);
+        check_pairs("random pairs, two at once", n, 0, fire_bits2); check_pairs("random pairs, two at once", n, 1, fire_bits2);
     }
     printf("bit-parallel distance agrees with the textbook on random pairs of every block boundary\n");
 }
@@ -58,18 +59,19 @@ static int load(const char *path) {
 
 static void lev(const char *title, const char *path, uint64_t ordered) {
     int n = load(path); size_t total = (size_t)n * (n - 1) / (ordered ? 1 : 2);
-    const char *names[] = {"Fire scalar sweep", "Fire SIMD 8 sweep", "Fire bit-parallel"};
-    double t[3][10]; uint64_t *want = fire_lev((const uint64_t *)words, n, ordered);
-    check_pairs(title, n, ordered, fire_bits);
-    for (int r = -1; r < 10; r++) for (int p = 0; p < 3; p++) {
-        int id = (p + r + 3) % 3; double a = now(); uint64_t *o =
+    const char *names[] = {"Fire scalar sweep", "Fire SIMD 8 sweep", "Fire bit-parallel", "Fire bit-parallel, two texts at once"};
+    double t[4][10]; uint64_t *want = fire_lev((const uint64_t *)words, n, ordered);
+    check_pairs(title, n, ordered, fire_bits); check_pairs(title, n, ordered, fire_bits2);
+    for (int r = -1; r < 10; r++) for (int p = 0; p < 4; p++) {
+        int id = (p + r + 4) % 4; double a = now(); uint64_t *o =
             id == 0 ? fire_lev((const uint64_t *)words, n, ordered) :
             id == 1 ? fire_grid_run(words, n, ordered, fire_vec) :
-            fire_bits((const uint64_t *)words, n, ordered);
+            id == 2 ? fire_bits((const uint64_t *)words, n, ordered) :
+            fire_bits2((const uint64_t *)words, n, ordered);
         double ms = (now() - a) / 1e6; if (!o || memcmp(o, want, total * 8)) DIE("%s wrong", names[id]); free(o); if (r >= 0) t[id][r] = ms;
     }
     printf("%s: %zu pairs agree with the textbook\n", title, total);
-    for (int i = 0; i < 3; i++) { qsort(t[i], 10, sizeof(double), cmpd); printf("%s | %s | %.2f ms\n", title, names[i], (t[i][4] + t[i][5]) / 2); }
+    for (int i = 0; i < 4; i++) { qsort(t[i], 10, sizeof(double), cmpd); printf("%s | %s | %.2f ms\n", title, names[i], (t[i][4] + t[i][5]) / 2); }
 }
 
 int main(void) {

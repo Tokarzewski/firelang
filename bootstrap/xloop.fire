@@ -238,16 +238,61 @@ partial def xlCommit(e: u64, p: u64) : u64 :=
   let move := if reg = 32 then xlImm(cell(e), dst, loopSmall(cell(e + 3))) else xlMove(dst, reg);
   xlCommit(cell(e + 5), cell(p + 2))
 
+-- A let-bound temporary is dead once no later expression refers to it. Variables
+-- resolve through their let node, so a live value can be moved to a lower free
+-- register by rebinding that node. Operations above 22 never reach this far:
+-- xlExpr rejects them and the whole loop is rewound.
+partial def xlUsesList(a: u64, reg: u64) : bool :=
+  if a = 0 then false else xlUses(a, reg) || xlUsesList(cell(a + 5), reg)
+
+partial def xlUses(e: u64, reg: u64) : bool :=
+  if e = 0 then false else
+  let op := cell(e);
+  if op = 5 then cell(cell(e + 7)) = 7 && cell(cell(e + 7) + 13) = reg else
+  if op <= 4 then false else
+  if op = 6 then xlUsesList(cell(e + 2), reg) else
+  if op = 7 then xlUses(cell(e + 2), reg) || xlUses(cell(e + 3), reg) else
+  if op = 8 then xlUses(cell(e + 2), reg) || xlUses(cell(e + 3), reg) || xlUses(cell(e + 4), reg) else
+  if op = 9 then xlUses(cell(e + 2), reg) else
+  if op < 23 then xlUses(cell(e + 2), reg) || xlUses(cell(e + 3), reg) else true
+
+partial def xlRebindList(a: u64, old: u64, new: u64) : u64 :=
+  if a = 0 then 0 else
+  let here := xlRebind(a, old, new);
+  xlRebindList(cell(a + 5), old, new)
+
+partial def xlRebind(e: u64, old: u64, new: u64) : u64 :=
+  if e = 0 then 0 else
+  let op := cell(e);
+  if op = 5 then (if cell(cell(e + 7)) = 7 && cell(cell(e + 7) + 13) = old then put(cell(e + 7) + 13, new) else 0) else
+  if op <= 4 then 0 else
+  if op = 6 then xlRebindList(cell(e + 2), old, new) else
+  if op = 9 then xlRebind(cell(e + 2), old, new) else
+  if op >= 23 then 0 else
+  let first := xlRebind(cell(e + 2), old, new);
+  let second := xlRebind(cell(e + 3), old, new);
+  if op = 8 then xlRebind(cell(e + 4), old, new) else 0
+
+-- Slide the live temporaries (slots s) down over the dead ones; returns the new top.
+partial def xlCompact(e: u64, s: u64, p: u64, i: u64) : u64 :=
+  if s = i then p else
+  let reg := xlTemp(s);
+  if !xlUses(e, reg) then xlCompact(e, s + 1, p, i) else
+  let slide := if p = s then 0 else (let move := xlMove(xlTemp(p), reg); xlRebind(e, reg, xlTemp(p)));
+  xlCompact(e, s + 1, p + 1, i)
+
 partial def xlBody(e: u64, d: u64, i: u64) : bool :=
+  let base := if i >= 16 then 16 else 0;
+  let top := if i >= base + 5 then xlCompact(e, base, base, i) else i;
   if cell(e) = 7 then (
-    let v := xlExpr(cell(e + 2), i);
+    let v := xlExpr(cell(e + 2), top);
     if v = 32 then false else
     let bind := put(e + 13, v);
-    xlBody(cell(e + 3), d, xlNext(i, v))) else
+    xlBody(cell(e + 3), d, xlNext(top, v))) else
   if cell(e) != 6 || cell(e + 7) != d then false else
   let args := cell(e + 2);
   let params := cell(d + 2);
-  if !xlStage(args, params, i) then false else
+  if !xlStage(args, params, top) then false else
   let commit := xlCommit(args, params);
   true
 

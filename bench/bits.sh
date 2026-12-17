@@ -21,11 +21,12 @@ SUMS
 
 cat bench/levenshtein.fire bench/pairs.fire | $C --system fire_lev > $W/flev.o
 cat bench/levenshtein_bits.fire bench/pairs.fire | $C --system fire_bits > $W/fbits.o
+cat bench/levenshtein_bits2.fire | $C --system fire_bits2 > $W/fbits2.o
 { cat bench/grid.fire; printf '\n#eval ["kitten", "sitting", "kit"].pairs.map(edit)\n'; } | $C > $W/grid.o
 objcopy --redefine-sym main=fire_grid_main $W/grid.o
 flags="-O3 -march=native -DFIRE_GRID_CPU_ONLY -I runtime"
 gcc $flags -Dfire_distances=unused_fire_distances -c runtime/distances.c -o $W/dist.o
 gcc $flags -c bench/mojo/shim.c -o $W/shim.o
 gcc $flags -c bench/bits.c -o $W/bits.o
-gcc -no-pie $W/bits.o $W/shim.o $W/dist.o $W/flev.o $W/fbits.o $W/grid.o -lm -o $W/bits
+gcc -no-pie $W/bits.o $W/shim.o $W/dist.o $W/flev.o $W/fbits.o $W/fbits2.o $W/grid.o -lm -o $W/bits
 $W/bits
