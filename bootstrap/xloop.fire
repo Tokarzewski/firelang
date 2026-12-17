@@ -38,12 +38,50 @@ partial def xlImm(op: u64, dst: u64, v: u64) : u64 :=
   let ins := xThree(rex, (if mul then 105 else 129) + (if v < 128 then 2 else 0), 192 + ext + dst % 8);
   if v < 128 then xByte(v) else xDword(v)
 
+-- Bitwise intrinsics. A shift count must be a literal below 64, so that rcx
+-- stays free for incoming arguments. XOR with all ones is NOT. Other literals
+-- below 2^31 use the sign-extended 32-bit immediate form.
+partial def xlBits(e: u64, i: u64) : u64 :=
+  let t := cell(e + 1);
+  let shift := isTok(t, "rtShl") || isTok(t, "rtShr");
+  if !shift && !isTok(t, "rtAnd") && !isTok(t, "rtOr") && !isTok(t, "rtXor") then 32 else
+  let args := cell(e + 2);
+  let rhs := cell(args + 5);
+  let dst := xlTemp(i);
+  let literal := cell(rhs) = 1 && cell(rhs + 6) != 3;
+  let v := loopSmall(rhs);
+  if dst = 32 || (shift && (!literal || v >= 64)) then 32 else
+  let a := xlExpr(args, i);
+  if a = 32 then 32 else
+  if shift then (
+    let copy := xlMove(dst, a);
+    let rex := xByte(72 + dst / 8);
+    let ins := xTwo(193, 192 + (if isTok(t, "rtShl") then 32 else 40) + dst % 8);
+    let count := xByte(v);
+    dst) else
+  if literal && isTok(t, "rtXor") && v = 18446744073709551615 then (
+    let copy := xlMove(dst, a);
+    let not := xThree(72 + dst / 8, 247, 208 + dst % 8);
+    dst) else
+  if literal && v < 2147483648 then (
+    let copy := xlMove(dst, a);
+    let rex := xByte(72 + dst / 8);
+    let ins := xTwo(129, 192 + (if isTok(t, "rtAnd") then 32 else if isTok(t, "rtOr") then 8 else 48) + dst % 8);
+    let imm := xDword(v);
+    dst) else
+  let b := xlExpr(rhs, xlNext(i, a));
+  if b = 32 then 32 else
+  let flip := b = dst && a != dst;
+  let copy := xlMove(dst, if flip then b else a);
+  let calc := xlReg(if isTok(t, "rtAnd") then 35 else if isTok(t, "rtOr") then 11 else 51, dst, if flip then a else b);
+  dst
+
 -- Fold only positive disp8. Always encode a displacement for rbp/r13,
 -- and the no-index SIB for r12. Byte and halfword stores return all bits.
 partial def xlMemory(e: u64, i: u64) : u64 :=
   let t := cell(e + 1);
   let load := isTok(t, "rtByte") || isTok(t, "rtHalf") || isTok(t, "rtWord") || isTok(t, "rtLoad");
-  if !load && !isTok(t, "rtSetByte") && !isTok(t, "rtSetHalf") && !isTok(t, "rtSetWord") && !isTok(t, "rtStore") then 32 else
+  if !load && !isTok(t, "rtSetByte") && !isTok(t, "rtSetHalf") && !isTok(t, "rtSetWord") && !isTok(t, "rtStore") then xlBits(e, i) else
   let word := isTok(t, "rtLoad") || isTok(t, "rtStore");
   let dword := isTok(t, "rtWord") || isTok(t, "rtSetWord");
   let half := isTok(t, "rtHalf") || isTok(t, "rtSetHalf");

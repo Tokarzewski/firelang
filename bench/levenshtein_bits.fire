@@ -1,0 +1,55 @@
+-- Benchmark-only system Fire: Myers' bit-parallel edit distance (Hyyro's block form), the same
+-- interface as levenshtein.fire. The shorter word is the pattern, 64 of its characters to a word.
+-- Each text character updates every block with a few word operations instead of one cell at a time.
+-- The vertical delta of a block is carried as a pair of bit vectors, plus and minus.
+
+-- peq[c * blocks + w] has bit q set when pattern character 64 * w + q equals c.
+partial def mark(a: u64, m: u64, peq: u64, blocks: u64, q: u64) : u64 :=
+  if q = m then 0 else
+  let at := peq + (rtByte(a + q) * blocks + q / 64) * 8;
+  let saved := rtStore(at, rtOr(rtLoad(at), rtShl(1, q % 64)));
+  mark(a, m, peq, blocks, q + 1)
+
+-- Every block starts with a vertical delta of plus one in each row. The minus vectors follow the plus vectors.
+partial def fill(pv: u64, blocks: u64, w: u64) : u64 :=
+  if w = blocks then 0 else
+  let saved := rtStore(pv + w * 8, 18446744073709551615);
+  fill(pv, blocks, w + 1)
+
+-- One text character against every block. hp and hm carry the horizontal delta between blocks.
+-- The score moves by the horizontal delta leaving the last block, at bit `last`.
+partial def sweep(row: u64, pv: u64, blocks: u64, w: u64, hp: u64, hm: u64, last: u64, score: u64) : u64 :=
+  if w = blocks then score else
+  let eq := rtLoad(row + w * 8);
+  let p := rtLoad(pv + w * 8);
+  let m := rtLoad(pv + (blocks + w) * 8);
+  let xv := rtOr(eq, m);
+  let e := rtOr(eq, hm);
+  let xh := rtOr(rtXor(rtAnd(e, p) + p, p), e);
+  let ph := rtOr(m, rtXor(rtOr(xh, p), 18446744073709551615));
+  let mh := rtAnd(p, xh);
+  let final := w + 1 = blocks;
+  let next := if final then score + rtAnd(rtShr(ph, last), 1) - rtAnd(rtShr(mh, last), 1) else score;
+  let ph2 := rtOr(rtShl(ph, 1), hp);
+  let mh2 := rtOr(rtShl(mh, 1), hm);
+  let s1 := rtStore(pv + w * 8, rtOr(mh2, rtXor(rtOr(xv, ph2), 18446744073709551615)));
+  let s2 := rtStore(pv + (blocks + w) * 8, rtAnd(ph2, xv));
+  sweep(row, pv, blocks, w + 1, rtShr(ph, 63), rtShr(mh, 63), last, next)
+
+partial def text(b: u64, n: u64, peq: u64, pv: u64, blocks: u64, last: u64, i: u64, score: u64) : u64 :=
+  if i = n then score else
+  let row := peq + rtByte(b + i) * blocks * 8;
+  text(b, n, peq, pv, blocks, last, i + 1, sweep(row, pv, blocks, 0, 1, 0, last, score))
+
+partial def distance(a: u64, m: u64, b: u64, n: u64) : u64 :=
+  if m > n then distance(b, n, a, m) else
+  if m = 0 then n else
+  let blocks := (m + 63) / 64;
+  let buf := sys_calloc(256 * blocks + 2 * blocks, 8);
+  if buf = 0 then 751 else
+  let pv := buf + 256 * blocks * 8;
+  let marked := mark(a, m, buf, blocks, 0);
+  let ones := fill(pv, blocks, 0);
+  let answer := text(b, n, buf, pv, blocks, (m - 1) % 64, 0, m);
+  let release := sys_free(buf);
+  answer
